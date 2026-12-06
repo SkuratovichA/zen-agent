@@ -1,13 +1,12 @@
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { P, match } from "ts-pattern";
-import type { Result } from "./protocol.ts";
-import { visitZen } from "./session.ts";
-import type { Action } from "./session.ts";
+import type { Command, Result } from "./protocol.ts";
+import { savePicture, visitZen } from "./session.ts";
 
 const COMMANDS = [
-  ["tabs", "List the tabs: id, title, address, space and who holds each."],
-  ["open <url>", "Open a tab in the background and hold it. --space <name> puts it into that space, in the space's container."],
+  ["tabs", "List the tabs of every space, one per line. --mine keeps the ones you hold, --space <name> the ones of a space."],
+  ["open <url>", "Open a tab in the background and hold it, in the space on screen or in --space <name>, with that space's logins."],
   ["take <tab>", "Hold a tab that already exists. Refused while another agent holds it."],
   ["run <tab> <script|->", "Run a script inside the page. The script is a function body: it may return and await. - reads it from stdin."],
   ["shot <tab> <file.png>", "Save a picture of the page."],
@@ -31,12 +30,16 @@ Every command needs a name, unique to the session, which the sidebar shows on th
 
 Every action on a tab renews the hold for three minutes. A tab whose agent went silent is given up.`;
 
-type Invocation = { readonly kind: "help" } | { readonly kind: "act"; readonly action: Action; readonly port: number; readonly scriptMs: number };
+type Invocation =
+  | { readonly kind: "help" }
+  /** `picture` is where a "shot" saves the page. */
+  | { readonly kind: "act"; readonly command: Command; readonly port: number; readonly scriptMs: number; readonly picture?: string };
 
 const OPTIONS = {
   agent: { type: "string" },
   note: { type: "string" },
   space: { type: "string" },
+  mine: { type: "boolean" },
   port: { type: "string" },
   timeout: { type: "string" },
   help: { type: "boolean", short: "h" },
@@ -62,30 +65,37 @@ export function parseInvocation(argv: readonly string[], env: Readonly<Record<st
   const scriptMs = Number(values.timeout ?? 30) * 1000;
   if (!Number.isInteger(port) || !(scriptMs > 0)) return { ok: false, problem: "--port and --timeout take numbers." };
 
-  const note = values.note;
-  const touch = (tab: string) => ({ do: "touch", agent, tab, ...(note === undefined ? {} : { note }) }) as const;
-  const action = match(positionals)
-    .returnType<Action | null>()
-    .with(["tabs"], () => ({ kind: "command", command: { do: "tabs", agent } }))
-    .with(["open", P.string], ([, url]) => ({
-      kind: "command",
-      command: { do: "open", agent, url, note: note ?? "", ...(values.space === undefined ? {} : { space: values.space }) },
-    }))
-    .with(["take", P.string], ([, tab]) => ({ kind: "command", command: { do: "take", agent, tab, note: note ?? "" } }))
-    .with(["run", P.string, P.string], ([, tab, script]) => ({ kind: "run", touch: touch(tab), script: script === "-" ? stdin() : script }))
-    .with(["shot", P.string, P.string], ([, tab, path]) => ({ kind: "shot", touch: touch(tab), path }))
-    .with(["note", P.string, P.string], ([, tab, text]) => ({ kind: "command", command: { do: "touch", agent, tab, note: text } }))
-    .with(["wait", P.string, P.string], ([, tab, text]) => ({ kind: "command", command: { do: "wait", agent, tab, note: text } }))
-    .with(["done", P.string, P.string], ([, tab, text]) => ({ kind: "command", command: { do: "done", agent, tab, note: text } }))
-    .with(["release", P.string], ([, tab]) => ({ kind: "command", command: { do: "release", agent, tab } }))
-    .with(["close", P.string], ([, tab]) => ({ kind: "command", command: { do: "close", agent, tab } }))
+  const noted = values.note === undefined ? {} : { note: values.note };
+  const note = values.note ?? "";
+  const inSpace = values.space === undefined ? {} : { space: values.space };
+  const command = match(positionals)
+    .returnType<Command | null>()
+    .with(["tabs"], () => ({ do: "tabs", agent, mine: values.mine ?? false, ...inSpace }))
+    .with(["open", P.string], ([, url]) => ({ do: "open", agent, url, note, ...inSpace }))
+    .with(["take", P.string], ([, tab]) => ({ do: "take", agent, tab, note }))
+    .with(["run", P.string, P.string], ([, tab, script]) => ({ do: "run", agent, tab, script: script === "-" ? stdin() : script, timeoutMs: scriptMs, ...noted }))
+    .with(["shot", P.string, P.string], ([, tab]) => ({ do: "shot", agent, tab, ...noted }))
+    .with(["note", P.string, P.string], ([, tab, text]) => ({ do: "touch", agent, tab, note: text }))
+    .with(["wait", P.string, P.string], ([, tab, text]) => ({ do: "wait", agent, tab, note: text }))
+    .with(["done", P.string, P.string], ([, tab, text]) => ({ do: "done", agent, tab, note: text }))
+    .with(["release", P.string], ([, tab]) => ({ do: "release", agent, tab }))
+    .with(["close", P.string], ([, tab]) => ({ do: "close", agent, tab }))
     .otherwise(() => null);
-  if (!action) return { ok: false, problem: `zen-agent does not know "${positionals.join(" ")}". Run "zen-agent --help".` };
-  return { ok: true, value: { kind: "act", action, port, scriptMs } };
+  if (!command) return { ok: false, problem: `zen-agent does not know "${positionals.join(" ")}". Run "zen-agent --help".` };
+  const picture = command.do === "shot" ? positionals[2] : undefined;
+  return { ok: true, value: { kind: "act", command, port, scriptMs, ...(picture === undefined ? {} : { picture }) } };
 }
+
+/** A list goes one item per line, so a long one can be cut with grep or head; anything else is printed whole. */
+export const render = (output: unknown): string =>
+  match(output)
+    .with({ ok: true, value: P.array() }, ({ value }) => `{"ok":true,"value":[\n${value.map(item => JSON.stringify(item)).join(",\n")}\n]}`)
+    .otherwise(() => JSON.stringify(output, null, 2));
 
 /** How long to wait for a turn with the browser while other agents use it. */
 const PATIENCE_MS = 60_000;
+/** What the browser gets on top of the page script's own time. */
+const OVERHEAD_MS = 10_000;
 
 function readMod(): Result<string, string> {
   try {
@@ -110,9 +120,10 @@ async function main(): Promise<number> {
     console.error(mod.problem);
     return 2;
   }
-  const { action, port, scriptMs } = invocation.value;
-  const outcome = await visitZen({ port, scriptMs, patienceMs: PATIENCE_MS, mod: mod.value }, action);
-  console.log(JSON.stringify(outcome.ok ? outcome.value : outcome.problem.output, null, 2));
+  const { command, port, scriptMs, picture } = invocation.value;
+  const visited = await visitZen({ port, commandMs: scriptMs + OVERHEAD_MS, patienceMs: PATIENCE_MS, mod: mod.value }, command);
+  const outcome = picture === undefined ? visited : await savePicture(visited, picture);
+  console.log(render(outcome.ok ? outcome.value : outcome.problem.output));
   if (!outcome.ok) console.error(outcome.problem.message);
   return outcome.ok ? 0 : 1;
 }

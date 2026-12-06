@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseInvocation } from "../src/cli.ts";
+import { parseInvocation, render } from "../src/cli.ts";
 import { readFrames, writeFrame } from "../src/marionette.ts";
 
 const parse = (argv: string[], env: Record<string, string> = { ZEN_AGENT: "Claude · test" }) => parseInvocation(argv, env, () => "return 1");
@@ -17,17 +17,30 @@ test("open carries the space and the note", () => {
       kind: "act",
       port: 2828,
       scriptMs: 30_000,
-      action: { kind: "command", command: { do: "open", agent: "Claude · test", url: "https://stripe.com/", note: "exporting", space: "work" } },
+      command: { do: "open", agent: "Claude · test", url: "https://stripe.com/", note: "exporting", space: "work" },
     },
   });
 });
 
 test("run reads the script from stdin on -", () => {
   const parsed = parse(["run", "tabpanel-3", "-"]);
-  assert.deepEqual(parsed.ok && parsed.value.kind === "act" && parsed.value.action, {
-    kind: "run",
-    touch: { do: "touch", agent: "Claude · test", tab: "tabpanel-3" },
+  assert.deepEqual(parsed.ok && parsed.value.kind === "act" && parsed.value.command, {
+    do: "run",
+    agent: "Claude · test",
+    tab: "tabpanel-3",
     script: "return 1",
+    timeoutMs: 30_000,
+  });
+});
+
+test("shot names the file the picture goes to", () => {
+  const parsed = parse(["shot", "tabpanel-3", "/tmp/page.png", "--note", "looking"]);
+  assert.deepEqual(parsed.ok && parsed.value, {
+    kind: "act",
+    port: 2828,
+    scriptMs: 30_000,
+    command: { do: "shot", agent: "Claude · test", tab: "tabpanel-3", note: "looking" },
+    picture: "/tmp/page.png",
   });
 });
 
@@ -43,4 +56,16 @@ test("frames survive being cut anywhere", () => {
     const second = readFrames(Buffer.concat([first.rest, wire.subarray(cut)]));
     assert.deepEqual([...first.frames, ...second.frames], [[1, 1, null, { value: "привет" }], { marionetteProtocol: 3 }]);
   }
+});
+
+test("tabs can be narrowed to the caller's own and to one space", () => {
+  const parsed = parse(["tabs", "--mine", "--space", "work"]);
+  assert.deepEqual(parsed.ok && parsed.value.kind === "act" && parsed.value.command, { do: "tabs", agent: "Claude · test", mine: true, space: "work" });
+});
+
+test("a list is printed one item per line and still parses", () => {
+  const printed = render({ ok: true, value: [{ tab: "a" }, { tab: "b" }] });
+  assert.equal(printed.split("\n").length, 4);
+  assert.deepEqual(JSON.parse(printed), { ok: true, value: [{ tab: "a" }, { tab: "b" }] });
+  assert.deepEqual(JSON.parse(render({ ok: true, value: [] })), { ok: true, value: [] });
 });

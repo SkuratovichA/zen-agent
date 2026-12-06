@@ -1,25 +1,19 @@
 import { writeFile } from "node:fs/promises";
 import { P, match } from "ts-pattern";
 import { connect, describeProblem } from "./marionette.ts";
-import type { Marionette, MarionetteProblem } from "./marionette.ts";
-import type { Command, Result, TabCommand } from "./protocol.ts";
+import type { MarionetteProblem } from "./marionette.ts";
+import type { Command, Result } from "./protocol.ts";
 
-// One visit to the browser: wait for a turn, do one thing, leave. A visit is
-// never shared, so whatever it does to a tab cannot interleave with another agent.
-
-export type Action =
-  | { readonly kind: "command"; readonly command: Command }
-  /** Runs a script inside the page of a tab the agent holds. */
-  | { readonly kind: "run"; readonly touch: Extract<TabCommand, { do: "touch" }>; readonly script: string }
-  /** Saves a picture of the page of a tab the agent holds. */
-  | { readonly kind: "shot"; readonly touch: Extract<TabCommand, { do: "touch" }>; readonly path: string };
+// One visit to the browser: wait for a turn, hand one command to the script
+// inside the window, leave. A visit is never shared, so what it does cannot
+// interleave with another agent's.
 
 export interface Visit {
   readonly port: number;
   /** How long to wait for a turn with the browser. */
   readonly patienceMs: number;
-  /** How long a script may run. */
-  readonly scriptMs: number;
+  /** How long the command may take inside the browser. */
+  readonly commandMs: number;
   /** The text of dist/mod.js. */
   readonly mod: string;
 }
@@ -30,20 +24,13 @@ export type Outcome = Result<unknown, { readonly output: unknown; readonly messa
 const failed = (message: string, output: unknown = { ok: false, message }): Outcome => ({ ok: false, problem: { output, message } });
 const broken = (problem: MarionetteProblem): Outcome => failed(describeProblem(problem));
 
-/** A page script is a function body: it may `return` and `await`. */
-const pageScript = (body: string): string => `
+/** Starts the script if the window lacks this build of it, then hands it the command. */
+const handOver = (mod: string): string => `${mod}
 const settle = arguments[arguments.length - 1];
-(async () => { ${body}
-})().then(value => settle({ ok: true, value }), error => settle({ ok: false, message: String(error) }));`;
+window.gZenAgent.call(arguments[0]).then(settle, error => settle(JSON.stringify({ ok: false, message: String(error) })));`;
 
-async function askMod(zen: Marionette, mod: string, command: Command): Promise<Outcome> {
-  const answer = await zen.send("WebDriver:ExecuteScript", {
-    script: `${mod}\nreturn window.gZenAgent.call(arguments[0]);`,
-    args: [JSON.stringify(command)],
-    newSandbox: true,
-  });
-  if (!answer.ok) return broken(answer.problem);
-  return match(answer.value)
+const readReply = (answer: unknown): Outcome =>
+  match(answer)
     .with({ value: P.string }, ({ value }) =>
       match<unknown, Outcome>(JSON.parse(value))
         .with({ ok: true, value: P._ }, reply => ({ ok: true, value: reply }))
@@ -51,69 +38,30 @@ async function askMod(zen: Marionette, mod: string, command: Command): Promise<O
         .otherwise(() => failed("The script inside Zen gave an answer zen-agent cannot read.")),
     )
     .otherwise(() => failed("Zen gave an answer zen-agent cannot read."));
-}
 
-/** Renews the agent's hold on the tab and points the connection at its page. */
-async function enterPage(zen: Marionette, mod: string, touch: Command): Promise<Outcome> {
-  const held = await askMod(zen, mod, touch);
-  if (!held.ok) return held;
-  const handle = match(held.value)
-    .with({ value: { handle: P.string } }, ({ value }) => value.handle)
-    .otherwise(() => null);
-  if (handle === null) return failed("The script inside Zen did not name the tab.");
-  for (const [name, params] of [
-    ["WebDriver:SwitchToWindow", { handle, focus: false }],
-    ["Marionette:SetContext", { value: "content" }],
-  ] as const) {
-    const step = await zen.send(name, params);
-    if (!step.ok) return broken(step.problem);
-  }
-  return held;
-}
-
-const act = (zen: Marionette, visit: Visit, action: Action): Promise<Outcome> =>
-  match(action)
-    .returnType<Promise<Outcome>>()
-    .with({ kind: "command" }, ({ command }) => askMod(zen, visit.mod, command))
-    .with({ kind: "run" }, async ({ touch, script }) => {
-      const entered = await enterPage(zen, visit.mod, touch);
-      if (!entered.ok) return entered;
-      const ran = await zen.send("WebDriver:ExecuteAsyncScript", { script: pageScript(script), args: [], newSandbox: true });
-      if (!ran.ok) return broken(ran.problem);
-      return match<unknown, Outcome>(ran.value)
-        .with({ value: { ok: true } }, ({ value }) => ({ ok: true, value }))
-        .with({ value: { ok: false, message: P.string } }, ({ value }) => failed(`The page script threw: ${value.message}`, value))
-        .otherwise(() => failed("The page script gave an answer zen-agent cannot read."));
-    })
-    .with({ kind: "shot" }, async ({ touch, path }) => {
-      const entered = await enterPage(zen, visit.mod, touch);
-      if (!entered.ok) return entered;
-      const shot = await zen.send("WebDriver:TakeScreenshot", { full: false });
-      if (!shot.ok) return broken(shot.problem);
-      const png = match(shot.value)
-        .with({ value: P.string }, ({ value }) => value)
-        .otherwise(() => null);
-      if (png === null) return failed("Zen returned no picture.");
-      await writeFile(path, Buffer.from(png, "base64"));
-      return { ok: true, value: { ok: true, value: { path } } };
-    })
-    .exhaustive();
-
-export async function visitZen(visit: Visit, action: Action): Promise<Outcome> {
+export async function visitZen(visit: Visit, command: Command): Promise<Outcome> {
   const connected = await connect(visit.port, visit.patienceMs);
   if (!connected.ok) return broken(connected.problem);
   const zen = connected.value;
-  const session = await zen.send("WebDriver:NewSession", {
-    // "ignore" leaves the person's open dialogs alone; "none" does not wait for pages to load.
-    capabilities: { alwaysMatch: { unhandledPromptBehavior: "ignore", pageLoadStrategy: "none", timeouts: { script: visit.scriptMs } } },
-  });
-  if (!session.ok) {
-    zen.close();
-    return broken(session.problem);
-  }
-  const chrome = await zen.send("Marionette:SetContext", { value: "chrome" });
-  const outcome = chrome.ok ? await act(zen, visit, action) : broken(chrome.problem);
+  // "ignore" leaves the person's open dialogs alone.
+  const capabilities = { alwaysMatch: { unhandledPromptBehavior: "ignore", timeouts: { script: visit.commandMs } } };
+  const session = await zen.send("WebDriver:NewSession", { capabilities });
+  const chrome = session.ok ? await zen.send("Marionette:SetContext", { value: "chrome" }) : session;
+  const answered = chrome.ok
+    ? await zen.send("WebDriver:ExecuteAsyncScript", { script: handOver(visit.mod), args: [JSON.stringify(command)], newSandbox: true })
+    : chrome;
   await zen.send("WebDriver:DeleteSession");
   zen.close();
-  return outcome;
+  return answered.ok ? readReply(answered.value) : broken(answered.problem);
+}
+
+/** Moves the picture of a "shot" reply out of the JSON and into a file. */
+export async function savePicture(outcome: Outcome, path: string): Promise<Outcome> {
+  if (!outcome.ok) return outcome;
+  const shot = match(outcome.value)
+    .with({ value: { png: P.string.minLength(1), tab: P._ } }, ({ value }) => value)
+    .otherwise(() => null);
+  if (!shot) return failed("Zen returned no picture.");
+  await writeFile(path, Buffer.from(shot.png, "base64"));
+  return { ok: true, value: { ok: true, value: { path, tab: shot.tab } } };
 }

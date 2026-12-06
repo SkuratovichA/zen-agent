@@ -5,8 +5,20 @@ interface Document {
   createXULElement(name: string): Element;
 }
 
+interface FrameMessages {
+  addMessageListener(name: string, listener: (message: { readonly data: unknown }) => void): void;
+  removeMessageListener(name: string, listener: (message: { readonly data: unknown }) => void): void;
+  /** Runs a script in the tab's own process, where `content` is the page's window. */
+  loadFrameScript(url: string, allowDelayedLoad: boolean): void;
+}
+
 interface ZenBrowser extends Element {
   readonly currentURI?: { readonly spec: string };
+  /** Null while Zen has not loaded the tab. */
+  readonly messageManager: FrameMessages | null;
+  readonly browsingContext: {
+    readonly currentWindowGlobal: { drawSnapshot(rect: null, scale: number, background: string): Promise<ImageBitmap> } | null;
+  } | null;
 }
 
 interface ZenTab extends Element {
@@ -24,27 +36,24 @@ interface ZenSpace {
 }
 
 declare const gBrowser: {
-  readonly tabs: readonly ZenTab[];
   readonly tabContainer: EventTarget;
   addTrustedTab(url: string, options: { inBackground: boolean; userContextId?: number }): ZenTab;
   removeTab(tab: ZenTab): void;
 };
 
 declare const gZenWorkspaces: {
+  /** The tabs of every space. `gBrowser.tabs` holds only those of the space on screen. */
+  readonly allStoredTabs: Iterable<ZenTab>;
+  /** The id of the space the person is looking at. */
+  readonly activeWorkspace?: string;
   getWorkspaces(): readonly ZenSpace[];
   moveTabToWorkspace(tab: ZenTab, spaceId: string): unknown;
-};
-
-declare const ChromeUtils: {
-  importESModule(url: "chrome://remote/content/shared/NavigableManager.sys.mjs"): {
-    readonly NavigableManager: { getIdForBrowser(browser: ZenBrowser): string };
-  };
 };
 
 interface ZenAgentHandle {
   readonly version: string;
   /** Takes a Command as JSON text and answers with a Reply as JSON text: the caller lives in another compartment. */
-  call(command: string): string;
+  call(command: string): Promise<string>;
   /** The marks as JSON text, for the build that replaces this one. The first build had no such method. */
   dump?(): string;
   /** Removes everything the script added to this window. */

@@ -78,6 +78,12 @@ test("a command from outside is checked field by field", () => {
     value: { do: "open", agent: A, url: "https://example.com/", note: "" },
   });
   assert.deepEqual(parseCommand({ do: "touch", agent: A, tab: "t", note: "n", extra: 1 }), { ok: true, value: { do: "touch", agent: A, tab: "t", note: "n" } });
+  assert.deepEqual(parseCommand({ do: "tabs", agent: A, mine: true }), { ok: true, value: { do: "tabs", agent: A, mine: true } });
+  assert.deepEqual(parseCommand({ do: "run", agent: A, tab: "t", script: "return 1", timeoutMs: 30_000 }), {
+    ok: true,
+    value: { do: "run", agent: A, tab: "t", script: "return 1", timeoutMs: 30_000 },
+  });
+  assert.equal(parseCommand({ do: "run", agent: A, tab: "t", script: "return 1", timeoutMs: 0 }).ok, false);
   assert.deepEqual(parseCommand({ do: "close", agent: A, tab: "t" }), { ok: true, value: { do: "close", agent: A, tab: "t" } });
   for (const bad of [null, {}, { do: "take", agent: "", tab: "t", note: "" }, { do: "done", agent: A, tab: "t" }, { do: "fly", agent: A }]) {
     assert.deepEqual(parseCommand(bad), { ok: false, problem: { kind: "bad-command" } });

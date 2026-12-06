@@ -24,11 +24,11 @@ export type MarkState = AgentMark["state"];
 
 export interface TabInfo {
   readonly tab: string;
-  /** The tab's id for WebDriver's "switch to window". */
-  readonly handle: string;
   readonly title: string;
   readonly url: string;
   readonly space: string;
+  /** The cookie jar the tab uses; 0 is the browser's default one. A login lives in one container only. */
+  readonly container: number;
   readonly selected: boolean;
   readonly mark: AgentMark | null;
 }
@@ -48,18 +48,31 @@ export type TabCommand =
   | (OnTab & { readonly do: "done"; readonly note: string })
   | (OnTab & { readonly do: "release" });
 
+/** A command that renews the hold and then does something inside the page. */
+export type PageCommand =
+  /** Runs a script in the page. The script is a function body: it may `return` and `await`. */
+  | (OnTab & { readonly do: "run"; readonly script: string; readonly timeoutMs: number; readonly note?: string })
+  /** Takes a picture of the page as it is drawn now. */
+  | (OnTab & { readonly do: "shot"; readonly note?: string });
+
 export type Command =
   | TabCommand
+  | PageCommand
   | (From & { readonly do: "open"; readonly url: string; readonly note: string; readonly space?: string })
   /** Closes a tab the agent holds. */
   | (OnTab & { readonly do: "close" })
-  | (From & { readonly do: "tabs" });
+  /** Lists the tabs: all of them, or only the caller's, or only one space's. */
+  | (From & { readonly do: "tabs"; readonly mine: boolean; readonly space?: string });
 
 export type Refusal =
   | { readonly kind: "held"; readonly by: string }
   | { readonly kind: "not-held" }
   | { readonly kind: "no-tab"; readonly tab: string }
   | { readonly kind: "no-space"; readonly space: string; readonly spaces: readonly string[] }
+  /** Zen has not loaded the tab's page, so there is nothing to act on. */
+  | { readonly kind: "unloaded"; readonly tab: string }
+  | { readonly kind: "script"; readonly message: string }
+  | { readonly kind: "timeout"; readonly ms: number }
   | { readonly kind: "bad-command" };
 
 export interface Replies {
@@ -71,6 +84,10 @@ export interface Replies {
   readonly done: TabInfo;
   readonly release: TabInfo;
   readonly close: TabInfo;
+  /** `value` is what the script returned, after a trip through JSON. */
+  readonly run: { readonly tab: TabInfo; readonly value: unknown };
+  /** `png` is the picture in base64. */
+  readonly shot: { readonly tab: TabInfo; readonly png: string };
 }
 
 export type Reply<Do extends Command["do"] = Command["do"]> = Result<Replies[Do], Refusal>;
@@ -106,13 +123,24 @@ export function next(mark: AgentMark | null, command: TabCommand, now: number): 
     .exhaustive();
 }
 
+/** Acting inside a page counts as an action on the tab. */
+export const touchOf = ({ agent, tab, note }: PageCommand): Extract<TabCommand, { do: "touch" }> => ({
+  do: "touch",
+  agent,
+  tab,
+  ...(note === undefined ? {} : { note }),
+});
+
 const text = P.string.minLength(1);
 
 /** Checks a command that arrived as JSON text from the command line. */
 export const parseCommand = (value: unknown): Result<Command, Refusal> =>
   match(value)
     .returnType<Result<Command, Refusal>>()
-    .with({ do: "tabs", agent: text }, ({ agent }) => ({ ok: true, value: { do: "tabs", agent } }))
+    .with({ do: "tabs", agent: text, mine: P.boolean, space: P.optional(P.string) }, ({ agent, mine, space }) => ({
+      ok: true,
+      value: { do: "tabs", agent, mine, ...(space === undefined ? {} : { space }) },
+    }))
     .with({ do: "open", agent: text, url: text, note: P.string, space: P.optional(P.string) }, ({ agent, url, note, space }) => ({
       ok: true,
       value: { do: "open", agent, url, note, ...(space === undefined ? {} : { space }) },
@@ -121,6 +149,14 @@ export const parseCommand = (value: unknown): Result<Command, Refusal> =>
     .with({ do: "touch", agent: text, tab: text, note: P.optional(P.string) }, ({ agent, tab, note }) => ({
       ok: true,
       value: { do: "touch", agent, tab, ...(note === undefined ? {} : { note }) },
+    }))
+    .with(
+      { do: "run", agent: text, tab: text, script: P.string, timeoutMs: P.number.positive(), note: P.optional(P.string) },
+      ({ agent, tab, script, timeoutMs, note }) => ({ ok: true, value: { do: "run", agent, tab, script, timeoutMs, ...(note === undefined ? {} : { note }) } }),
+    )
+    .with({ do: "shot", agent: text, tab: text, note: P.optional(P.string) }, ({ agent, tab, note }) => ({
+      ok: true,
+      value: { do: "shot", agent, tab, ...(note === undefined ? {} : { note }) },
     }))
     .with({ do: P.union("release", "close"), agent: text, tab: text }, ({ do: verb, agent, tab }) => ({ ok: true, value: { do: verb, agent, tab } }))
     .otherwise(() => refuse({ kind: "bad-command" }));
@@ -158,6 +194,9 @@ export const describeRefusal = (refusal: Refusal): string =>
     .with({ kind: "held" }, ({ by }) => `The tab is held by "${by}". Open your own tab, or wait until that agent is done.`)
     .with({ kind: "not-held" }, () => 'You do not hold this tab. Run "zen-agent take <tab>" first.')
     .with({ kind: "no-tab" }, ({ tab }) => `There is no tab "${tab}". Run "zen-agent tabs" to list them.`)
+    .with({ kind: "unloaded" }, ({ tab }) => `Zen has not loaded the page of "${tab}" yet. Open the tab once, or open a new one with "zen-agent open".`)
+    .with({ kind: "script" }, ({ message }) => `The page script threw: ${message}`)
+    .with({ kind: "timeout" }, ({ ms }) => `The page script did not finish in ${ms / 1000} s. Raise --timeout or split the work.`)
     .with({ kind: "bad-command" }, () => 'That is not a command zen-agent knows. Run "zen-agent --help".')
     .with({ kind: "no-space" }, ({ space, spaces }) => `There is no space "${space}". Spaces: ${spaces.join(", ")}.`)
     .exhaustive();

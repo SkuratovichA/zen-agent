@@ -1,6 +1,7 @@
-import { match } from "ts-pattern";
-import { expire, next, parseCommand, parseMarks, refuse, sublabel, toWire } from "../protocol.ts";
-import type { AgentMark, Command, Reply, TabInfo } from "../protocol.ts";
+import { P, match } from "ts-pattern";
+import { expire, next, parseCommand, parseMarks, refuse, sublabel, toWire, touchOf } from "../protocol.ts";
+import type { AgentMark, Command, PageCommand, Reply, TabInfo } from "../protocol.ts";
+import { runInPage, snapshot } from "./page.ts";
 import { CSS, MARK_ATTRIBUTE, NOTE_CLASS } from "./styles.ts";
 
 // The script that runs inside a Zen browser window. It keeps the marks, draws
@@ -12,7 +13,6 @@ const SEEN_MS = 1500;
 
 function start(carried: ReadonlyMap<string, AgentMark>): void {
   const marks = new Map<ZenTab, AgentMark>();
-  const { NavigableManager } = ChromeUtils.importESModule("chrome://remote/content/shared/NavigableManager.sys.mjs");
 
   const style = document.createElementNS("http://www.w3.org/1999/xhtml", "style");
   style.id = STYLE_ID;
@@ -50,33 +50,36 @@ function start(carried: ReadonlyMap<string, AgentMark>): void {
 
   const info = (tab: ZenTab): TabInfo => ({
     tab: tab.linkedPanel,
-    handle: NavigableManager.getIdForBrowser(tab.linkedBrowser),
     title: tab.label,
     url: tab.linkedBrowser.currentURI?.spec ?? "",
     space: spaceName(tab),
+    container: Number(tab.getAttribute("usercontextid") ?? 0),
     selected: tab.selected,
     mark: marks.get(tab) ?? null,
   });
 
-  for (const tab of gBrowser.tabs) {
+  const realTabs = (): readonly ZenTab[] => [...gZenWorkspaces.allStoredTabs].filter(tab => !tab.closing && !tab.hasAttribute("zen-empty-tab"));
+
+  for (const tab of realTabs()) {
     const mark = carried.get(tab.linkedPanel);
     if (mark) put(tab, mark);
   }
 
-  const realTabs = (): readonly ZenTab[] => gBrowser.tabs.filter(tab => !tab.closing && !tab.hasAttribute("zen-empty-tab"));
-
+  // A space keeps its logins in its own container, so a tab opened for a space must use that container:
+  // in any other one the sites there have never seen the person and ask them to sign in again.
   function open(command: Extract<Command, { do: "open" }>, now: number): Reply<"open"> {
     const spaces = gZenWorkspaces.getWorkspaces();
-    const space = command.space === undefined ? undefined : spaces.find(each => each.name.toLowerCase() === command.space?.toLowerCase());
+    const active = spaces.find(each => each.uuid === gZenWorkspaces.activeWorkspace);
+    const space = command.space === undefined ? active : spaces.find(each => each.name.toLowerCase() === command.space?.toLowerCase());
     if (command.space !== undefined && !space) return refuse({ kind: "no-space", space: command.space, spaces: spaces.map(each => each.name) });
     const tab = gBrowser.addTrustedTab(command.url, { inBackground: true, userContextId: space?.containerTabId ?? 0 });
-    if (space) gZenWorkspaces.moveTabToWorkspace(tab, space.uuid);
+    if (space && space !== active) gZenWorkspaces.moveTabToWorkspace(tab, space.uuid);
     const taken = next(null, { do: "take", agent: command.agent, tab: tab.linkedPanel, note: command.note }, now);
     if (taken.ok) put(tab, taken.value);
     return { ok: true, value: info(tab) };
   }
 
-  function onTab(command: Exclude<Command, { do: "open" | "tabs" }>, now: number): Reply {
+  function onTab(command: Exclude<Command, PageCommand | { do: "open" | "tabs" }>, now: number): Reply {
     const tab = realTabs().find(each => each.linkedPanel === command.tab);
     if (!tab) return refuse({ kind: "no-tab", tab: command.tab });
     // Closing is giving the tab up, and then the tab goes too.
@@ -88,11 +91,36 @@ function start(carried: ReadonlyMap<string, AgentMark>): void {
     return { ok: true, value };
   }
 
-  const answer = (command: Command, now: number): Reply =>
+  async function inPage(command: PageCommand, now: number): Promise<Reply> {
+    const tab = realTabs().find(each => each.linkedPanel === command.tab);
+    if (!tab) return refuse({ kind: "no-tab", tab: command.tab });
+    const after = next(marks.get(tab) ?? null, touchOf(command), now);
+    if (!after.ok) return after;
+    put(tab, after.value);
+    const messages = tab.linkedBrowser.messageManager;
+    const global = tab.linkedBrowser.browsingContext?.currentWindowGlobal;
+    if (tab.hasAttribute("pending") || !messages || !global) return refuse({ kind: "unloaded", tab: command.tab });
+    return match(command)
+      .returnType<Promise<Reply>>()
+      .with({ do: "run" }, async ({ script, timeoutMs }) => {
+        const ran = await runInPage(messages, script, timeoutMs);
+        return ran.ok ? { ok: true, value: { tab: info(tab), value: ran.value } } : ran;
+      })
+      .with({ do: "shot" }, async () => ({ ok: true, value: { tab: info(tab), png: await snapshot(global) } }))
+      .exhaustive();
+  }
+
+  const answer = (command: Command, now: number): Reply | Promise<Reply> =>
     match(command)
-      .returnType<Reply>()
-      .with({ do: "tabs" }, () => ({ ok: true, value: realTabs().map(info) }))
+      .returnType<Reply | Promise<Reply>>()
+      .with({ do: "tabs" }, ({ agent, mine, space }) => ({
+        ok: true,
+        value: realTabs()
+          .map(info)
+          .filter(tab => (!mine || tab.mark?.agent === agent) && (space === undefined || tab.space.toLowerCase() === space.toLowerCase())),
+      }))
       .with({ do: "open" }, opening => open(opening, now))
+      .with({ do: P.union("run", "shot") }, pageCommand => inPage(pageCommand, now))
       .otherwise(tabCommand => onTab(tabCommand, now));
 
   // A silent agent loses its tabs, and a closed tab loses its mark.
@@ -106,7 +134,7 @@ function start(carried: ReadonlyMap<string, AgentMark>): void {
 
   // Opening a finished tab is the person saying "seen".
   const seen = (event: Event): void => {
-    const tab = gBrowser.tabs.find(each => each === event.target);
+    const tab = realTabs().find(each => each === event.target);
     if (!tab || marks.get(tab)?.state !== "done") return;
     window.setTimeout(() => {
       if (tab.selected && marks.get(tab)?.state === "done") put(tab, null);
@@ -116,9 +144,9 @@ function start(carried: ReadonlyMap<string, AgentMark>): void {
 
   window.gZenAgent = {
     version: __VERSION__,
-    call(command): string {
+    async call(command): Promise<string> {
       const parsed = parseCommand(JSON.parse(command));
-      return JSON.stringify(toWire(parsed.ok ? answer(parsed.value, Date.now()) : parsed));
+      return JSON.stringify(toWire(parsed.ok ? await answer(parsed.value, Date.now()) : parsed));
     },
     dump: () => JSON.stringify([...marks].map(([tab, mark]) => [tab.linkedPanel, mark])),
     stop(): void {
