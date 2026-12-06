@@ -1,5 +1,5 @@
 import { match } from "ts-pattern";
-import { expire, next, parseCommand, refuse, sublabel, toWire } from "../protocol.ts";
+import { expire, next, parseCommand, parseMarks, refuse, sublabel, toWire } from "../protocol.ts";
 import type { AgentMark, Command, Reply, TabInfo } from "../protocol.ts";
 import { CSS, MARK_ATTRIBUTE, NOTE_CLASS } from "./styles.ts";
 
@@ -10,7 +10,7 @@ const STYLE_ID = "zen-agent-style";
 /** How long a finished tab keeps its dot once the person has opened it. */
 const SEEN_MS = 1500;
 
-function start(): void {
+function start(carried: ReadonlyMap<string, AgentMark>): void {
   const marks = new Map<ZenTab, AgentMark>();
   const { NavigableManager } = ChromeUtils.importESModule("chrome://remote/content/shared/NavigableManager.sys.mjs");
 
@@ -58,6 +58,11 @@ function start(): void {
     mark: marks.get(tab) ?? null,
   });
 
+  for (const tab of gBrowser.tabs) {
+    const mark = carried.get(tab.linkedPanel);
+    if (mark) put(tab, mark);
+  }
+
   const realTabs = (): readonly ZenTab[] => gBrowser.tabs.filter(tab => !tab.closing && !tab.hasAttribute("zen-empty-tab"));
 
   function open(command: Extract<Command, { do: "open" }>, now: number): Reply<"open"> {
@@ -74,10 +79,13 @@ function start(): void {
   function onTab(command: Exclude<Command, { do: "open" | "tabs" }>, now: number): Reply {
     const tab = realTabs().find(each => each.linkedPanel === command.tab);
     if (!tab) return refuse({ kind: "no-tab", tab: command.tab });
-    const after = next(marks.get(tab) ?? null, command, now);
+    // Closing is giving the tab up, and then the tab goes too.
+    const after = next(marks.get(tab) ?? null, command.do === "close" ? { ...command, do: "release" } : command, now);
     if (!after.ok) return after;
     put(tab, after.value);
-    return { ok: true, value: info(tab) };
+    const value = info(tab);
+    if (command.do === "close") gBrowser.removeTab(tab);
+    return { ok: true, value };
   }
 
   const answer = (command: Command, now: number): Reply =>
@@ -112,6 +120,7 @@ function start(): void {
       const parsed = parseCommand(JSON.parse(command));
       return JSON.stringify(toWire(parsed.ok ? answer(parsed.value, Date.now()) : parsed));
     },
+    dump: () => JSON.stringify([...marks].map(([tab, mark]) => [tab.linkedPanel, mark])),
     stop(): void {
       window.clearInterval(ticker);
       gBrowser.tabContainer.removeEventListener("TabSelect", seen);
@@ -122,7 +131,10 @@ function start(): void {
   };
 }
 
-if (window.gZenAgent?.version !== __VERSION__) {
-  window.gZenAgent?.stop();
-  start();
+// A newer build takes over the marks of the one it replaces.
+const previous = window.gZenAgent;
+if (previous?.version !== __VERSION__) {
+  const carried = parseMarks(JSON.parse(previous?.dump?.() ?? "[]"));
+  previous?.stop();
+  start(carried);
 }

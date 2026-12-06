@@ -51,6 +51,8 @@ export type TabCommand =
 export type Command =
   | TabCommand
   | (From & { readonly do: "open"; readonly url: string; readonly note: string; readonly space?: string })
+  /** Closes a tab the agent holds. */
+  | (OnTab & { readonly do: "close" })
   | (From & { readonly do: "tabs" });
 
 export type Refusal =
@@ -68,6 +70,7 @@ export interface Replies {
   readonly wait: TabInfo;
   readonly done: TabInfo;
   readonly release: TabInfo;
+  readonly close: TabInfo;
 }
 
 export type Reply<Do extends Command["do"] = Command["do"]> = Result<Replies[Do], Refusal>;
@@ -119,8 +122,22 @@ export const parseCommand = (value: unknown): Result<Command, Refusal> =>
       ok: true,
       value: { do: "touch", agent, tab, ...(note === undefined ? {} : { note }) },
     }))
-    .with({ do: "release", agent: text, tab: text }, command => ({ ok: true, value: command }))
+    .with({ do: P.union("release", "close"), agent: text, tab: text }, ({ do: verb, agent, tab }) => ({ ok: true, value: { do: verb, agent, tab } }))
     .otherwise(() => refuse({ kind: "bad-command" }));
+
+const held = { agent: text, note: P.string };
+
+/** The marks a window hands to a newer build of the script: pairs of tab id and mark. Anything else is dropped. */
+export const parseMarks = (value: unknown): ReadonlyMap<string, AgentMark> =>
+  new Map(
+    (Array.isArray(value) ? value : []).flatMap(entry =>
+      match<unknown, [string, AgentMark][]>(entry)
+        .with([text, { ...held, state: "working", until: P.number }], ([tab, { agent, note, state, until }]) => [[tab, { state, agent, note, until }]])
+        .with([text, { ...held, state: "waiting" }], ([tab, { agent, note, state }]) => [[tab, { state, agent, note }]])
+        .with([text, { ...held, state: "done", at: P.number }], ([tab, { agent, note, state, at }]) => [[tab, { state, agent, note, at }]])
+        .otherwise(() => []),
+    ),
+  );
 
 /** An agent that went silent gives the tab up. */
 export const expire = (mark: AgentMark, now: number): AgentMark =>

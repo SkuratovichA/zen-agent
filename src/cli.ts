@@ -15,6 +15,7 @@ const COMMANDS = [
   ["wait <tab> <text>", "Hand the tab to the person: a captcha, a login, a text to approve."],
   ["done <tab> <text>", "Give the tab up and say what came of it."],
   ["release <tab>", "Give the tab up without a trace."],
+  ["close <tab>", "Close a tab you hold."],
 ] as const;
 
 const HELP = `zen-agent: share one Zen browser between agents and the person in front of it.
@@ -77,6 +78,7 @@ export function parseInvocation(argv: readonly string[], env: Readonly<Record<st
     .with(["wait", P.string, P.string], ([, tab, text]) => ({ kind: "command", command: { do: "wait", agent, tab, note: text } }))
     .with(["done", P.string, P.string], ([, tab, text]) => ({ kind: "command", command: { do: "done", agent, tab, note: text } }))
     .with(["release", P.string], ([, tab]) => ({ kind: "command", command: { do: "release", agent, tab } }))
+    .with(["close", P.string], ([, tab]) => ({ kind: "command", command: { do: "close", agent, tab } }))
     .otherwise(() => null);
   if (!action) return { ok: false, problem: `zen-agent does not know "${positionals.join(" ")}". Run "zen-agent --help".` };
   return { ok: true, value: { kind: "act", action, port, scriptMs } };

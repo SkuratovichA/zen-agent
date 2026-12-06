@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { LEASE_MS, expire, next, parseCommand, sublabel } from "../src/protocol.ts";
+import { LEASE_MS, expire, next, parseCommand, parseMarks, sublabel } from "../src/protocol.ts";
 import type { AgentMark } from "../src/protocol.ts";
 
 const A = "Claude · invoices";
@@ -78,7 +78,14 @@ test("a command from outside is checked field by field", () => {
     value: { do: "open", agent: A, url: "https://example.com/", note: "" },
   });
   assert.deepEqual(parseCommand({ do: "touch", agent: A, tab: "t", note: "n", extra: 1 }), { ok: true, value: { do: "touch", agent: A, tab: "t", note: "n" } });
+  assert.deepEqual(parseCommand({ do: "close", agent: A, tab: "t" }), { ok: true, value: { do: "close", agent: A, tab: "t" } });
   for (const bad of [null, {}, { do: "take", agent: "", tab: "t", note: "" }, { do: "done", agent: A, tab: "t" }, { do: "fly", agent: A }]) {
     assert.deepEqual(parseCommand(bad), { ok: false, problem: { kind: "bad-command" } });
   }
+});
+
+test("marks handed to a newer build survive the trip as JSON, and junk is dropped", () => {
+  const sent = JSON.parse(JSON.stringify([["a", workingA], ["b", waitingA], ["c", doneA], ["d", { state: "flying", agent: A, note: "" }], "junk"]));
+  assert.deepEqual([...parseMarks(sent)], [["a", workingA], ["b", waitingA], ["c", doneA]]);
+  assert.deepEqual([...parseMarks(null)], []);
 });

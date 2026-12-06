@@ -27,6 +27,7 @@ declare const gBrowser: {
   readonly tabs: readonly ZenTab[];
   readonly tabContainer: EventTarget;
   addTrustedTab(url: string, options: { inBackground: boolean; userContextId?: number }): ZenTab;
+  removeTab(tab: ZenTab): void;
 };
 
 declare const gZenWorkspaces: {
@@ -44,6 +45,8 @@ interface ZenAgentHandle {
   readonly version: string;
   /** Takes a Command as JSON text and answers with a Reply as JSON text: the caller lives in another compartment. */
   call(command: string): string;
+  /** The marks as JSON text, for the build that replaces this one. The first build had no such method. */
+  dump?(): string;
   /** Removes everything the script added to this window. */
   stop(): void;
 }
