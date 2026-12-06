@@ -1,21 +1,58 @@
 # Zen Agent
 
-Shows in Zen's sidebar which tabs an agent is driving, and lets several agents share one browser with you.
+Let AI agents work in your own Zen browser, signed in as you, and see at a glance where they are.
 
 ![A working tab, a tab waiting for the person, a finished tab](docs/sidebar.png)
 
-A solid bar: an agent works on the tab. A dashed bar: it waits for you. A dot: it finished and you have not looked yet.
+| In the sidebar | Means |
+| --- | --- |
+| solid bar | an agent is working in the tab |
+| dashed bar | it stopped and waits for you: a captcha, a login, a text to approve |
+| dot | it finished and you have not looked yet |
+
+## Why
+
+Chrome has an agent extension; Zen and Firefox have Marionette, a remote-control port. On its own it puts one robot icon on the whole window, serves a single client, and gives an agent's tab no mark that tells it from yours. `zen-agent` is the command agents call instead of talking to Marionette themselves:
+
+- every tab an agent holds is marked, and the mark says who and what for;
+- agents work in background tabs and never switch yours;
+- an agent acts only on tabs it opened or took, so several agents share one browser;
+- a tab opens in the container of its space, so your logins there apply.
 
 ## Install
 
-Zen has to run with Marionette, which gives every local process full control of the browser, so read the source first.
+Needs Node 22.18 or newer and pnpm. Tested with Zen 1.25 on macOS.
 
 ```bash
-zen --marionette --remote-allow-system-access
+git clone https://github.com/SkuratovichA/zen-agent && cd zen-agent
+pnpm install && pnpm build && pnpm link --global
 ```
 
+Quit Zen and start it with Marionette (on Linux the command is `zen`):
+
 ```bash
-pnpm install && pnpm build
+/Applications/Zen.app/Contents/MacOS/zen --marionette --remote-allow-system-access
+```
+
+Marionette gives every local process full control of the browser, so read the source first. Sites see `navigator.webdriver` in this mode and some may refuse a new sign-in, so sign in to them in a normally started Zen.
+
+Check that it works: the robot leaves the address bar and your tabs are listed.
+
+```bash
+zen-agent tabs --agent test
+```
+
+Nothing is installed into Zen. The command puts its script into the window on every call, so after a restart the marks begin with the first command.
+
+## Tell your agent
+
+Put this where your agent reads its instructions, such as `CLAUDE.md` or `AGENTS.md`:
+
+```markdown
+Drive the Zen browser only through the `zen-agent` command; read `zen-agent --help` first.
+Set `ZEN_AGENT` to a name unique to your session, such as "Claude · invoices".
+Before anything the person has to do or approve (a captcha, a login, sending), run `zen-agent wait <tab> "<what>"` and stop.
+When you are finished, run `zen-agent done <tab> "<result>"`.
 ```
 
 ## Use
@@ -24,11 +61,17 @@ pnpm install && pnpm build
 export ZEN_AGENT="Claude · invoices"
 zen-agent open https://dashboard.stripe.com/invoices --space work --note "exporting invoices"
 zen-agent run tabpanel-7 'return document.title'
+zen-agent shot tabpanel-7 /tmp/page.png
 zen-agent wait tabpanel-7 "check the total before I send"
 zen-agent done tabpanel-7 "invoices exported"
 ```
 
-`zen-agent --help` lists the rest. An agent acts only on tabs it opened or took, every action renews its hold for three minutes, and its tabs stay in the background.
+Every action renews the agent's hold on the tab for three minutes; a tab whose agent went silent is given up.
+
+## Not there yet
+
+- Real key presses and mouse clicks: an agent acts through page scripts and reads through pictures.
+- More than one browser window.
 
 ## Development
 

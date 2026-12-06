@@ -15,6 +15,8 @@ import type { Result } from "./protocol.ts";
 export type MarionetteProblem =
   | { readonly kind: "unreachable"; readonly port: number; readonly code: string }
   | { readonly kind: "busy"; readonly port: number; readonly waitedMs: number }
+  /** Zen runs with Marionette but may not touch its own window, where the sidebar is. */
+  | { readonly kind: "no-system-access" }
   | { readonly kind: "command"; readonly name: string; readonly error: string; readonly message: string }
   | { readonly kind: "closed"; readonly name: string };
 
@@ -78,6 +80,10 @@ function client(socket: Socket, early: Buffer): Marionette {
           waiting.get(id)?.settle({ ok: true, value: result });
           waiting.delete(id);
         })
+        .with([1, P.number, { error: P.string, message: P.string.includes("System access is required") }, P._], ([, id]) => {
+          waiting.get(id)?.settle({ ok: false, problem: { kind: "no-system-access" } });
+          waiting.delete(id);
+        })
         .with([1, P.number, { error: P.string, message: P.string }, P._], ([, id, { error, message }]) => {
           const pending = waiting.get(id);
           pending?.settle({ ok: false, problem: { kind: "command", name: pending.name, error, message } });
@@ -117,12 +123,14 @@ export async function connect(port: number, patienceMs: number): Promise<Result<
   }
 }
 
-export const describeProblem = (problem: MarionetteProblem): string =>
+/** How Zen has to be started for zen-agent to reach it. */
+export const startCommand = (platform: NodeJS.Platform): string =>
+  `${platform === "darwin" ? "/Applications/Zen.app/Contents/MacOS/zen" : "zen"} --marionette --remote-allow-system-access`;
+
+export const describeProblem = (problem: MarionetteProblem, platform: NodeJS.Platform = process.platform): string =>
   match(problem)
-    .with(
-      { kind: "unreachable" },
-      ({ port, code }) => `Nothing answers on port ${port} (${code}). Start Zen with: zen --marionette --remote-allow-system-access`,
-    )
+    .with({ kind: "unreachable" }, ({ port, code }) => `Nothing answers on port ${port} (${code}). Quit Zen and start it with: ${startCommand(platform)}`)
+    .with({ kind: "no-system-access" }, () => `Zen runs with Marionette but without system access. Quit Zen and start it with: ${startCommand(platform)}`)
     .with({ kind: "busy" }, ({ port, waitedMs }) => `Another client has held Zen on port ${port} for ${Math.round(waitedMs / 1000)} s. Try again.`)
     .with({ kind: "command" }, ({ name, error, message }) => `Zen refused ${name}: ${error}: ${message}`)
     .with({ kind: "closed" }, ({ name }) => `Zen closed the connection during ${name}.`)

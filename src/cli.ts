@@ -97,16 +97,11 @@ const PATIENCE_MS = 60_000;
 /** What the browser gets on top of the page script's own time. */
 const OVERHEAD_MS = 10_000;
 
-function readMod(): Result<string, string> {
-  try {
-    return { ok: true, value: readFileSync(new URL("../dist/mod.js", import.meta.url), "utf8") };
-  } catch {
-    return { ok: false, problem: 'dist/mod.js is missing. Run "pnpm build" in the zen-agent folder.' };
-  }
-}
+/** The script that runs inside the Zen window; the build puts its text here. */
+declare const __MOD__: string;
 
-async function main(): Promise<number> {
-  const invocation = parseInvocation(process.argv.slice(2), process.env, () => readFileSync(0, "utf8"));
+export async function main(argv: readonly string[]): Promise<number> {
+  const invocation = parseInvocation(argv, process.env, () => readFileSync(0, "utf8"));
   if (!invocation.ok) {
     console.error(invocation.problem);
     return 2;
@@ -115,17 +110,10 @@ async function main(): Promise<number> {
     console.log(HELP);
     return 0;
   }
-  const mod = readMod();
-  if (!mod.ok) {
-    console.error(mod.problem);
-    return 2;
-  }
   const { command, port, scriptMs, picture } = invocation.value;
-  const visited = await visitZen({ port, commandMs: scriptMs + OVERHEAD_MS, patienceMs: PATIENCE_MS, mod: mod.value }, command);
+  const visited = await visitZen({ port, commandMs: scriptMs + OVERHEAD_MS, patienceMs: PATIENCE_MS, mod: __MOD__ }, command);
   const outcome = picture === undefined ? visited : await savePicture(visited, picture);
   console.log(render(outcome.ok ? outcome.value : outcome.problem.output));
   if (!outcome.ok) console.error(outcome.problem.message);
   return outcome.ok ? 0 : 1;
 }
-
-if (import.meta.main) process.exitCode = await main();
