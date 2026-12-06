@@ -123,9 +123,12 @@ export async function connect(port: number, patienceMs: number): Promise<Result<
   }
 }
 
-/** How Zen has to be started for zen-agent to reach it. */
+/**
+ * How Zen has to be started for zen-agent to reach it. System access comes from the environment variable:
+ * Zen 1.25 ignores the --remote-allow-system-access flag when the variable is not set.
+ */
 export const startCommand = (platform: NodeJS.Platform): string =>
-  `${platform === "darwin" ? "/Applications/Zen.app/Contents/MacOS/zen" : "zen"} --marionette --remote-allow-system-access`;
+  `MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1 ${platform === "darwin" ? "/Applications/Zen.app/Contents/MacOS/zen" : "zen"} --marionette`;
 
 export const describeProblem = (problem: MarionetteProblem, platform: NodeJS.Platform = process.platform): string =>
   match(problem)

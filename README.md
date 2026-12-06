@@ -31,7 +31,7 @@ pnpm install && pnpm build && pnpm link --global
 Quit Zen and start it with Marionette (on Linux the command is `zen`):
 
 ```bash
-/Applications/Zen.app/Contents/MacOS/zen --marionette --remote-allow-system-access
+MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1 /Applications/Zen.app/Contents/MacOS/zen --marionette
 ```
 
 Marionette gives every local process full control of the browser, so read the source first. Sites see `navigator.webdriver` in this mode and some may refuse a new sign-in, so sign in to them in a normally started Zen.
@@ -42,7 +42,7 @@ Check that it works: the robot leaves the address bar and your tabs are listed.
 zen-agent tabs --agent test
 ```
 
-Nothing is installed into Zen. The command puts its script into the window on every call, so after a restart the marks begin with the first command.
+Nothing is installed into Zen. The command puts its script into the window on every call, so after a restart the marks begin with the first command. A Zen started from the Dock or a launcher runs without Marionette, and `zen-agent` then answers with the command above.
 
 ## Tell your agent
 

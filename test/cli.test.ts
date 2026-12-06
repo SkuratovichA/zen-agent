@@ -71,6 +71,6 @@ test("a list is printed one item per line and still parses", () => {
 });
 
 test("a browser that cannot be reached is answered with the command that starts it", () => {
-  assert.match(describeProblem({ kind: "unreachable", port: 2828, code: "ECONNREFUSED" }, "darwin"), /\/Applications\/Zen\.app\/Contents\/MacOS\/zen --marionette --remote-allow-system-access$/);
-  assert.match(describeProblem({ kind: "no-system-access" }, "linux"), /with: zen --marionette --remote-allow-system-access$/);
+  assert.match(describeProblem({ kind: "unreachable", port: 2828, code: "ECONNREFUSED" }, "darwin"), /with: MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1 \/Applications\/Zen\.app\/Contents\/MacOS\/zen --marionette$/);
+  assert.match(describeProblem({ kind: "no-system-access" }, "linux"), /with: MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1 zen --marionette$/);
 });
