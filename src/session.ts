@@ -55,13 +55,19 @@ export async function visitZen(visit: Visit, command: Command): Promise<Outcome>
   return answered.ok ? readReply(answered.value) : broken(answered.problem);
 }
 
+/** The picture of a "shot" reply, or why there is none. */
+export function pictureOf(outcome: Outcome): Result<{ readonly png: string; readonly tab: { readonly tab: string } }, Outcome> {
+  if (!outcome.ok) return { ok: false, problem: outcome };
+  const shot = match(outcome.value)
+    .with({ value: { png: P.string.minLength(1), tab: { tab: P.string } } }, ({ value }) => value)
+    .otherwise(() => null);
+  return shot ? { ok: true, value: shot } : { ok: false, problem: failed("Zen returned no picture.") };
+}
+
 /** Moves the picture of a "shot" reply out of the JSON and into a file. */
 export async function savePicture(outcome: Outcome, path: string): Promise<Outcome> {
-  if (!outcome.ok) return outcome;
-  const shot = match(outcome.value)
-    .with({ value: { png: P.string.minLength(1), tab: P._ } }, ({ value }) => value)
-    .otherwise(() => null);
-  if (!shot) return failed("Zen returned no picture.");
-  await writeFile(path, Buffer.from(shot.png, "base64"));
-  return { ok: true, value: { ok: true, value: { path, tab: shot.tab } } };
+  const shot = pictureOf(outcome);
+  if (!shot.ok) return shot.problem;
+  await writeFile(path, Buffer.from(shot.value.png, "base64"));
+  return { ok: true, value: { ok: true, value: { path, tab: shot.value.tab } } };
 }

@@ -1,0 +1,12 @@
+{
+  "name": "zen-agent",
+  "owner": { "name": "Aliaksandr Skuratovich" },
+  "metadata": { "description": "The zen-agent plugin: MCP tools and a skill for driving the person's own Zen browser." },
+  "plugins": [
+    {
+      "name": "zen-agent",
+      "source": "./",
+      "description": "Ten MCP tools that share one Zen browser between agents and the person in front of it, and the skill with the rules for using them. Needs the zen-agent command installed."
+    }
+  ]
+}

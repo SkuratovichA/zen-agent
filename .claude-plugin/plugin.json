@@ -1,0 +1,17 @@
+{
+  "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
+  "name": "zen-agent",
+  "version": "0.1.0",
+  "description": "Drive the person's own Zen browser, signed in as them, through the zen-agent MCP tools: open tabs in the background, run page scripts, take pictures, and hand a tab back to the person for a captcha, a login or an approval.",
+  "author": {
+    "name": "Aliaksandr Skuratovich"
+  },
+  "repository": "https://github.com/SkuratovichA/zen-agent",
+  "license": "MIT",
+  "mcpServers": {
+    "zen": {
+      "command": "zen-agent",
+      "args": ["mcp"]
+    }
+  }
+}
