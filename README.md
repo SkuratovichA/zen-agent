@@ -55,6 +55,17 @@ Before anything the person has to do or approve (a captcha, a login, sending), r
 When you are finished, run `zen-agent done <tab> "<result>"`.
 ```
 
+## Claude Code plugin
+
+Claude Code can use the same commands as MCP tools, with the rules as a skill. Install the command first (see Install), then:
+
+```bash
+claude plugin marketplace add SkuratovichA/zen-agent
+claude plugin install zen-agent@zen-agent
+```
+
+The plugin's tools replace the `CLAUDE.md` lines above. The agent's name comes from `ZEN_AGENT` when it is set and otherwise from the session's folder, and when the session closes its tabs are marked done. The tools are served by `zen-agent mcp`, which connects to Zen for one call at a time and never holds the connection between calls.
+
 ## Use
 
 ```bash
