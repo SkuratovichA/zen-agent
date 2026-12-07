@@ -50,6 +50,19 @@ declare const gZenWorkspaces: {
   moveTabToWorkspace(tab: ZenTab, spaceId: string): unknown;
 };
 
+/** A map the browser's main process shares with every process that runs pages. */
+interface SharedData {
+  get(key: string): unknown;
+  set(key: string, value: unknown): void;
+  /** Sends the changes to the other processes now, not when the browser is next idle. */
+  flush(): void;
+}
+
+declare const Services: {
+  /** The main process's side of the messages between it and the processes that run pages. */
+  readonly ppmm: { readonly sharedData: SharedData };
+};
+
 interface ZenAgentHandle {
   readonly version: string;
   /** Takes a Command as JSON text and answers with a Reply as JSON text: the caller lives in another compartment. */

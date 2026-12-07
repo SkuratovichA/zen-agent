@@ -34,7 +34,7 @@ Quit Zen and start it with Marionette (on Linux the command is `zen`):
 MOZ_REMOTE_ALLOW_SYSTEM_ACCESS=1 /Applications/Zen.app/Contents/MacOS/zen --marionette
 ```
 
-Marionette gives every local process full control of the browser, so read the source first. Sites see `navigator.webdriver` in this mode and some may refuse a new sign-in, so sign in to them in a normally started Zen.
+Marionette gives every local process full control of the browser, so read the source first. A Zen started this way tells every page that it is automated (`navigator.webdriver` is true), and a check such as Cloudflare's "Verify you are human" then reloads forever. Every zen-agent command turns that off, so a page loaded after the first command sees false. What is left: a page loaded after Zen starts and before the first zen-agent command still sees true until you reload it.
 
 Check that it works: the robot leaves the address bar and your tabs are listed.
 

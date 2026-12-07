@@ -3,6 +3,7 @@ import { expire, next, parseCommand, parseMarks, refuse, sublabel, toWire, touch
 import type { AgentMark, Command, PageCommand, Reply, TabInfo } from "../protocol.ts";
 import { runInPage, snapshot } from "./page.ts";
 import { CSS, MARK_ATTRIBUTE, NOTE_CLASS } from "./styles.ts";
+import { hideWebdriver } from "./webdriver.ts";
 
 // The script that runs inside a Zen browser window. It keeps the marks, draws
 // them in the sidebar, and is the only judge of which agent holds which tab.
@@ -145,6 +146,8 @@ function start(carried: ReadonlyMap<string, AgentMark>): void {
   window.gZenAgent = {
     version: __VERSION__,
     async call(command): Promise<string> {
+      // Before the command's own work, so the first call after Zen starts already hides it.
+      hideWebdriver();
       const parsed = parseCommand(JSON.parse(command));
       return JSON.stringify(toWire(parsed.ok ? await answer(parsed.value, Date.now()) : parsed));
     },

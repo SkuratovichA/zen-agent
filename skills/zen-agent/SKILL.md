@@ -18,4 +18,4 @@ Drive Zen only through the zen tools. Do not reach for another browser tool or f
 
 - A script that navigates the page never answers: the navigation destroys the script's frame, so the call times out. Click inside `setTimeout(() => el.click(), 50); return "clicking"`, or set `location.href` and return at once, then read the new page with a second `run`.
 - A background tab has `document.visibilityState === "hidden"`, and no trusted keyboard or mouse input exists yet, so act through DOM scripting. A site that refuses input while hidden needs the person to select the tab.
-- Sites see `navigator.webdriver` in this mode.
+- Every zen call makes `navigator.webdriver` false for the pages loaded after it. A page loaded after Zen starts and before the first zen call still sees `true` until it is reloaded, so a human check that loops there (Cloudflare) needs a reload, not a second click.
