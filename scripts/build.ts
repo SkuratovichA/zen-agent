@@ -20,17 +20,21 @@ const bundleMod = async (version: string): Promise<string> => {
 const version = createHash("sha256").update(await bundleMod("")).digest("hex").slice(0, 12);
 const mod = await bundleMod(version);
 
-const command = await build({
-  ...common,
-  entryPoints: ["src/main.ts"],
-  format: "esm",
-  platform: "node",
-  target: "node22",
-  banner: { js: "#!/usr/bin/env node" },
-  define: { __MOD__: JSON.stringify(mod) },
-});
+// Two bundles: the command, and the MCP server it starts for "zen-agent mcp", so an ordinary command does not parse the SDK.
+const bundleNode = async (entry: string): Promise<string> => {
+  const result = await build({
+    ...common,
+    entryPoints: [entry],
+    format: "esm",
+    platform: "node",
+    target: "node22",
+    define: { __MOD__: JSON.stringify(mod) },
+  });
+  return result.outputFiles[0]?.text ?? "";
+};
 
 mkdirSync("dist", { recursive: true });
-writeFileSync("dist/zen-agent.js", command.outputFiles[0]?.text ?? "");
+writeFileSync("dist/zen-agent.js", `#!/usr/bin/env node\n${await bundleNode("src/main.ts")}`);
 chmodSync("dist/zen-agent.js", 0o755);
-console.log(`dist/zen-agent.js, window script ${version}`);
+writeFileSync("dist/zen-agent-mcp.js", await bundleNode("src/mcp-main.ts"));
+console.log(`dist/zen-agent.js and dist/zen-agent-mcp.js, window script ${version}`);
