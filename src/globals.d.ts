@@ -37,6 +37,8 @@ interface ZenSpace {
 
 declare const gBrowser: {
   readonly tabContainer: EventTarget;
+  /** Setting it selects the tab. */
+  selectedTab: ZenTab;
   addTrustedTab(url: string, options: { inBackground: boolean; userContextId?: number }): ZenTab;
   removeTab(tab: ZenTab): void;
 };
@@ -48,6 +50,8 @@ declare const gZenWorkspaces: {
   readonly activeWorkspace?: string;
   getWorkspaces(): readonly ZenSpace[];
   moveTabToWorkspace(tab: ZenTab, spaceId: string): unknown;
+  /** Shows another space. */
+  changeWorkspaceWithID(spaceId: string): Promise<unknown>;
 };
 
 /** A map the browser's main process shares with every process that runs pages. */

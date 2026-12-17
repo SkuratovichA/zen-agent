@@ -1,7 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import { P, match } from "ts-pattern";
 import { connect, describeProblem } from "./marionette.ts";
-import type { MarionetteProblem } from "./marionette.ts";
+import type { Marionette, MarionetteProblem } from "./marionette.ts";
 import type { Command, Result } from "./protocol.ts";
 
 // One visit to the browser: wait for a turn, hand one command to the script
@@ -39,17 +39,45 @@ const readReply = (answer: unknown): Outcome =>
     )
     .otherwise(() => failed("Zen gave an answer zen-agent cannot read."));
 
+/** Asks Zen, from inside a window, whether it is the browser window the person last used. */
+const MOST_RECENT = "return window === Services.wm.getMostRecentBrowserWindow();";
+
+/**
+ * Attaches the session to the browser window without focusing it. A plain `WebDriver:NewSession` focuses the window
+ * and its selected tab (Marionette's driver.sys.mjs does `window.focus()`), and on macOS that raises Zen over
+ * whatever the person is typing in. A windowless session skips that, and `SwitchToWindow` with `focus: false` attaches without it.
+ */
+async function attach(zen: Marionette): Promise<Result<unknown, MarionetteProblem>> {
+  const handles = await zen.send("WebDriver:GetWindowHandles");
+  if (!handles.ok) return handles;
+  const windows = match(handles.value)
+    .with(P.array(P.string), list => list)
+    .otherwise(() => []);
+  const switchTo = (handle: string) => zen.send("WebDriver:SwitchToWindow", { handle, focus: false });
+  if (windows.length <= 1) return windows[0] === undefined ? { ok: true, value: null } : switchTo(windows[0]);
+  // Several windows: the one the person last used, as the script inside Zen has always found it.
+  for (const handle of windows) {
+    const switched = await switchTo(handle);
+    if (!switched.ok) return switched;
+    const probe = await zen.send("WebDriver:ExecuteScript", { script: MOST_RECENT, args: [] });
+    if (probe.ok && match(probe.value).with({ value: true }, () => true).otherwise(() => false)) return switched;
+  }
+  return { ok: true, value: null };
+}
+
 export async function visitZen(visit: Visit, command: Command): Promise<Outcome> {
   const connected = await connect(visit.port, visit.patienceMs);
   if (!connected.ok) return broken(connected.problem);
   const zen = connected.value;
-  // "ignore" leaves the person's open dialogs alone.
-  const capabilities = { alwaysMatch: { unhandledPromptBehavior: "ignore", timeouts: { script: visit.commandMs } } };
-  const session = await zen.send("WebDriver:NewSession", { capabilities });
+  // "ignore" leaves the person's open dialogs alone; "moz:windowless" keeps Zen from focusing its window.
+  // Marionette reads the capabilities straight from the parameters: wrapped in { capabilities: { alwaysMatch } }
+  // as the WebDriver standard has it, it takes the wrapper for an unknown capability and applies none of them.
+  const session = await zen.send("WebDriver:NewSession", { unhandledPromptBehavior: "ignore", "moz:windowless": true, timeouts: { script: visit.commandMs } });
   const chrome = session.ok ? await zen.send("Marionette:SetContext", { value: "chrome" }) : session;
-  const answered = chrome.ok
+  const attached = chrome.ok ? await attach(zen) : chrome;
+  const answered = attached.ok
     ? await zen.send("WebDriver:ExecuteAsyncScript", { script: handOver(visit.mod), args: [JSON.stringify(command)], newSandbox: true })
-    : chrome;
+    : attached;
   await zen.send("WebDriver:DeleteSession");
   zen.close();
   return answered.ok ? readReply(answered.value) : broken(answered.problem);

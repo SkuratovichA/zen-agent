@@ -15,7 +15,7 @@ Let AI agents work in your own Zen browser, signed in as you, and see at a glanc
 Chrome has an agent extension; Zen and Firefox have Marionette, a remote-control port. On its own it puts one robot icon on the whole window, serves a single client, and gives an agent's tab no mark that tells it from yours. `zen-agent` is the command agents call instead of talking to Marionette themselves:
 
 - every tab an agent holds is marked, and the mark says who and what for;
-- agents work in background tabs and never switch yours;
+- agents work in background tabs and never switch yours, and no command brings Zen to the front (only `wait` and `done` with `--raise` do, when you have to look at the page);
 - an agent acts only on tabs it opened or took, so several agents share one browser;
 - a tab opens in the container of its space, so your logins there apply.
 
@@ -76,6 +76,8 @@ zen-agent shot tabpanel-7 /tmp/page.png
 zen-agent wait tabpanel-7 "check the total before I send"
 zen-agent done tabpanel-7 "invoices exported"
 ```
+
+A session attaches to the window with `moz:windowless` and `SwitchToWindow` without focus, because Marionette's plain `NewSession` calls `window.focus()`, which raises Zen over the app you are typing in. `scripts/check-focus.sh [port]` runs every command against a running Zen and fails if one of them brings it to the front.
 
 Every action renews the agent's hold on the tab for three minutes; a tab whose agent went silent is given up.
 

@@ -16,6 +16,7 @@ Every command needs a name, unique to the session, which the sidebar shows on th
   --agent "Claude · invoices"   or ZEN_AGENT in the environment
 
   --note <text>      what you are doing, for open, take and run
+  --raise            with wait or done: bring the tab and Zen to the front; nothing else ever does
   --port <number>    Marionette's port, 2828 unless ZEN_AGENT_PORT says otherwise
   --timeout <sec>    how long a page script may run, 30 by default
 
@@ -31,6 +32,7 @@ const OPTIONS = {
   note: { type: "string" },
   space: { type: "string" },
   mine: { type: "boolean" },
+  raise: { type: "boolean" },
   port: { type: "string" },
   timeout: { type: "string" },
   help: { type: "boolean", short: "h" },
@@ -65,8 +67,8 @@ export function parseInvocation(argv: readonly string[], env: Readonly<Record<st
     .with(["run", P.string, P.string], ([, tab, script]) => ({ verb: "run", tab, script: script === "-" ? stdin() : script, timeoutMs: scriptMs, note }))
     .with(["shot", P.string, P.string], ([, tab]) => ({ verb: "shot", tab, note }))
     .with(["note", P.string, P.string], ([, tab, text]) => ({ verb: "note", tab, text }))
-    .with(["wait", P.string, P.string], ([, tab, text]) => ({ verb: "wait", tab, text }))
-    .with(["done", P.string, P.string], ([, tab, text]) => ({ verb: "done", tab, text }))
+    .with(["wait", P.string, P.string], ([, tab, text]) => ({ verb: "wait", tab, text, raise: values.raise }))
+    .with(["done", P.string, P.string], ([, tab, text]) => ({ verb: "done", tab, text, raise: values.raise }))
     .with(["release", P.string], ([, tab]) => ({ verb: "release", tab }))
     .with(["close", P.string], ([, tab]) => ({ verb: "close", tab }))
     .otherwise(() => null);

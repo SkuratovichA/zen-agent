@@ -13,8 +13,8 @@ export const COMMANDS = [
   ["run <tab> <script|->", "Run a script inside the page. The script is a function body: it may return and await. - reads it from stdin."],
   ["shot <tab> <file.png>", "Save a picture of the page."],
   ["note <tab> <text>", "Say what you are doing now."],
-  ["wait <tab> <text>", "Hand the tab to the person: a captcha, a login, a text to approve."],
-  ["done <tab> <text>", "Give the tab up and say what came of it."],
+  ["wait <tab> <text>", "Hand the tab to the person: a captcha, a login, a text to approve. Zen stays where it is unless --raise is given."],
+  ["done <tab> <text>", "Give the tab up and say what came of it. Zen stays where it is unless --raise is given."],
   ["release <tab>", "Give the tab up without a trace."],
   ["close <tab>", "Close a tab you hold."],
 ] as const;
@@ -29,7 +29,8 @@ export type Request =
   | { readonly verb: "take"; readonly tab: string; readonly note?: string | undefined }
   | { readonly verb: "run"; readonly tab: string; readonly script: string; readonly timeoutMs: number; readonly note?: string | undefined }
   | { readonly verb: "shot"; readonly tab: string; readonly note?: string | undefined }
-  | { readonly verb: "note" | "wait" | "done"; readonly tab: string; readonly text: string }
+  | { readonly verb: "note"; readonly tab: string; readonly text: string }
+  | { readonly verb: "wait" | "done"; readonly tab: string; readonly text: string; readonly raise?: boolean | undefined }
   | { readonly verb: "release" | "close"; readonly tab: string };
 
 /** The one place a verb and its fields become a Command. */
@@ -41,8 +42,8 @@ export const buildCommand = (agent: string, request: Request): Command =>
     .with({ verb: "run" }, ({ tab, script, timeoutMs, note }) => ({ do: "run", agent, tab, script, timeoutMs, ...(note === undefined ? {} : { note }) }))
     .with({ verb: "shot" }, ({ tab, note }) => ({ do: "shot", agent, tab, ...(note === undefined ? {} : { note }) }))
     .with({ verb: "note" }, ({ tab, text }) => ({ do: "touch", agent, tab, note: text }))
-    .with({ verb: "wait" }, ({ tab, text }) => ({ do: "wait", agent, tab, note: text }))
-    .with({ verb: "done" }, ({ tab, text }) => ({ do: "done", agent, tab, note: text }))
+    .with({ verb: "wait" }, ({ tab, text, raise }) => ({ do: "wait", agent, tab, note: text, ...(raise ? { raise } : {}) }))
+    .with({ verb: "done" }, ({ tab, text, raise }) => ({ do: "done", agent, tab, note: text, ...(raise ? { raise } : {}) }))
     .with({ verb: "release" }, ({ tab }) => ({ do: "release", agent, tab }))
     .with({ verb: "close" }, ({ tab }) => ({ do: "close", agent, tab }))
     .exhaustive();
