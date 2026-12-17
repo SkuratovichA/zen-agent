@@ -44,8 +44,9 @@ interface OnTab extends From {
 export type TabCommand =
   | (OnTab & { readonly do: "take"; readonly note: string })
   | (OnTab & { readonly do: "touch"; readonly note?: string })
-  | (OnTab & { readonly do: "wait"; readonly note: string })
-  | (OnTab & { readonly do: "done"; readonly note: string })
+  /** `raise` brings the tab and Zen's window to the front. Without it nothing on screen changes. */
+  | (OnTab & { readonly do: "wait"; readonly note: string; readonly raise?: boolean })
+  | (OnTab & { readonly do: "done"; readonly note: string; readonly raise?: boolean })
   | (OnTab & { readonly do: "release" });
 
 /** A command that renews the hold and then does something inside the page. */
@@ -145,7 +146,11 @@ export const parseCommand = (value: unknown): Result<Command, Refusal> =>
       ok: true,
       value: { do: "open", agent, url, note, ...(space === undefined ? {} : { space }) },
     }))
-    .with({ do: P.union("take", "wait", "done"), agent: text, tab: text, note: P.string }, command => ({ ok: true, value: command }))
+    .with({ do: "take", agent: text, tab: text, note: P.string }, ({ agent, tab, note }) => ({ ok: true, value: { do: "take", agent, tab, note } }))
+    .with({ do: P.union("wait", "done"), agent: text, tab: text, note: P.string, raise: P.optional(P.boolean) }, ({ do: verb, agent, tab, note, raise }) => ({
+      ok: true,
+      value: { do: verb, agent, tab, note, ...(raise === undefined ? {} : { raise }) },
+    }))
     .with({ do: "touch", agent: text, tab: text, note: P.optional(P.string) }, ({ agent, tab, note }) => ({
       ok: true,
       value: { do: "touch", agent, tab, ...(note === undefined ? {} : { note }) },

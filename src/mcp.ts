@@ -32,6 +32,10 @@ const answer = (outcome: Outcome): CallToolResult =>
   outcome.ok ? ok(render(outcome.value)) : fail(outcome.problem.message, render(outcome.problem.output));
 
 const tab = z.string().min(1).describe("The tab id, such as tabpanel-7, from tabs or open.");
+const raise = z
+  .boolean()
+  .optional()
+  .describe("Bring the tab and Zen's window to the front, over whatever the person is doing. Leave it out unless the person has to look at the page now.");
 const note = z.string().optional().describe("What you are doing, shown on the tab in the sidebar.");
 
 export function createServer(options: { readonly agent: string; readonly go: Go }): McpServer {
@@ -105,12 +109,12 @@ export function createServer(options: { readonly agent: string; readonly go: Go 
   );
   server.registerTool(
     "wait",
-    { title: "Hand the tab to the person", description: describe("wait", "Then end your turn."), inputSchema: { tab, text: text("What the person has to do or approve.") } },
+    { title: "Hand the tab to the person", description: describe("wait", "Then end your turn."), inputSchema: { tab, text: text("What the person has to do or approve."), raise } },
     async args => answer(await act({ verb: "wait", ...args })),
   );
   server.registerTool(
     "done",
-    { title: "Finish with a tab", description: describe("done"), inputSchema: { tab, text: text("What came of it.") } },
+    { title: "Finish with a tab", description: describe("done"), inputSchema: { tab, text: text("What came of it."), raise } },
     async args => answer(await act({ verb: "done", ...args })),
   );
   server.registerTool("release", { title: "Release a tab", description: describe("release"), inputSchema: { tab } }, async args => answer(await act({ verb: "release", ...args })));

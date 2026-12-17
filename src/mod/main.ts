@@ -80,6 +80,14 @@ function start(carried: ReadonlyMap<string, AgentMark>): void {
     return { ok: true, value: info(tab) };
   }
 
+  /** Selects the tab, in its space, and brings the window over whatever else is on screen. */
+  function raise(tab: ZenTab): void {
+    const space = tab.getAttribute("zen-workspace-id");
+    if (space && space !== gZenWorkspaces.activeWorkspace) gZenWorkspaces.changeWorkspaceWithID(space);
+    gBrowser.selectedTab = tab;
+    window.focus();
+  }
+
   function onTab(command: Exclude<Command, PageCommand | { do: "open" | "tabs" }>, now: number): Reply {
     const tab = realTabs().find(each => each.linkedPanel === command.tab);
     if (!tab) return refuse({ kind: "no-tab", tab: command.tab });
@@ -87,6 +95,8 @@ function start(carried: ReadonlyMap<string, AgentMark>): void {
     const after = next(marks.get(tab) ?? null, command.do === "close" ? { ...command, do: "release" } : command, now);
     if (!after.ok) return after;
     put(tab, after.value);
+    // The one thing that may bring Zen forward, and only when the call asked for it.
+    if ((command.do === "wait" || command.do === "done") && command.raise === true) raise(tab);
     const value = info(tab);
     if (command.do === "close") gBrowser.removeTab(tab);
     return { ok: true, value };

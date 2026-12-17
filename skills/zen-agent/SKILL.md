@@ -9,6 +9,7 @@ Drive Zen only through the zen tools. Do not reach for another browser tool or f
 
 - A tab opens in the background, in the space's own container, so the person's logins for that space apply. Never switch the person's tab: they may be reading it.
 - Only the holder of a tab acts on it. Every action renews the hold for three minutes; a tab whose agent goes silent is given up. `open` holds the new tab for you, `take` holds one that already exists.
+- No tool brings Zen to the front: the person keeps typing where they are. Only `wait` and `done` take `raise: true` (CLI `--raise`), which selects the tab and raises Zen over everything. Use it only when the person has to look at the page right now, such as a captcha they must solve; otherwise leave it out and say in the chat what waits.
 - Before anything the person must do or approve (a captcha, a login, sending, paying), call `wait` with what is needed, then end the turn. `run` and `shot` on a waiting tab keep it waiting, so polling for a passed captcha is fine; `note` ends the wait.
 - When you are finished, call `done` with the result. `close` the tabs you opened that the person does not need.
 - `run` takes a function body: it may `return` and `await`, and what it returns comes back as JSON.
