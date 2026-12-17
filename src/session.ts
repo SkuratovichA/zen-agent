@@ -70,8 +70,9 @@ export async function visitZen(visit: Visit, command: Command): Promise<Outcome>
   if (!connected.ok) return broken(connected.problem);
   const zen = connected.value;
   // "ignore" leaves the person's open dialogs alone; "moz:windowless" keeps Zen from focusing its window.
-  const capabilities = { alwaysMatch: { unhandledPromptBehavior: "ignore", "moz:windowless": true, timeouts: { script: visit.commandMs } } };
-  const session = await zen.send("WebDriver:NewSession", { capabilities });
+  // Marionette reads the capabilities straight from the parameters: wrapped in { capabilities: { alwaysMatch } }
+  // as the WebDriver standard has it, it takes the wrapper for an unknown capability and applies none of them.
+  const session = await zen.send("WebDriver:NewSession", { unhandledPromptBehavior: "ignore", "moz:windowless": true, timeouts: { script: visit.commandMs } });
   const chrome = session.ok ? await zen.send("Marionette:SetContext", { value: "chrome" }) : session;
   const attached = chrome.ok ? await attach(zen) : chrome;
   const answered = attached.ok

@@ -56,8 +56,10 @@ test("a session never focuses the window", async () => {
   assert.equal(outcome.ok, true);
   const names = zen.seen.map(({ name }) => name);
   assert.deepEqual(names.slice(0, 4), ["WebDriver:NewSession", "Marionette:SetContext", "WebDriver:GetWindowHandles", "WebDriver:SwitchToWindow"]);
-  const session = zen.seen[0]?.params.capabilities as { alwaysMatch: Record<string, unknown> };
-  assert.equal(session.alwaysMatch["moz:windowless"], true);
+  // Marionette reads the capabilities from the top level of the parameters, not from { capabilities: { alwaysMatch } }.
+  assert.equal(zen.seen[0]?.params["moz:windowless"], true);
+  assert.equal(zen.seen[0]?.params.unhandledPromptBehavior, "ignore");
+  assert.equal(zen.seen[0]?.params.capabilities, undefined);
   const switched = zen.seen.filter(({ name }) => name === "WebDriver:SwitchToWindow");
   assert.ok(switched.length > 0 && switched.every(({ params }) => params.focus === false));
 });
