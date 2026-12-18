@@ -81,6 +81,8 @@ A session attaches to the window with `moz:windowless` and `SwitchToWindow` with
 
 Every action renews the agent's hold on the tab for three minutes; a tab whose agent went silent is given up.
 
+A loaded page holds its memory until the browser restarts, so the script also unloads the page of a tab nobody has used for two hours. The tab stays where it is and loads again when it is opened. This covers every tab in the window, the person's own too. It leaves alone the tab on screen, the essentials, a page that plays sound or shares the camera, the microphone or the screen, a page that asks before it is left, as one with unsaved input does, and a tab an agent works on or waits with. `zen-agent.unload-after-minutes` in `about:config` sets the time in minutes, and 0 switches the unloading off. The script enters the window with the first command after Zen starts, so nothing is unloaded before that.
+
 ## Not there yet
 
 - Real key presses and mouse clicks: an agent acts through page scripts and reads through pictures.
