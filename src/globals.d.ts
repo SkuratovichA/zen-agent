@@ -1,5 +1,5 @@
 // The slice of Zen's privileged window that the script touches.
-// These are not published types; each member was checked against Zen 1.25.1b.
+// These are not published types; each member was checked against Zen 1.25.1b, and those for unloading a page against 1.26b.
 
 interface Document {
   createXULElement(name: string): Element;
@@ -19,6 +19,8 @@ interface ZenBrowser extends Element {
   readonly browsingContext: {
     readonly currentWindowGlobal: { drawSnapshot(rect: null, scale: number, background: string): Promise<ImageBitmap> } | null;
   } | null;
+  /** True while the page is drawn in the window. */
+  readonly docShellIsActive: boolean;
 }
 
 interface ZenTab extends Element {
@@ -27,6 +29,13 @@ interface ZenTab extends Element {
   readonly closing: boolean;
   readonly linkedPanel: string;
   readonly linkedBrowser: ZenBrowser;
+  /** When the tab was last the one on screen, in milliseconds since 1970; now, for the one on screen. */
+  readonly lastAccessed: number;
+  readonly soundPlaying: boolean;
+  /** A video from the page plays in a window of its own. */
+  readonly pictureinpicture: boolean;
+  /** An extension asked that the page is never unloaded. */
+  readonly undiscardable: boolean;
 }
 
 interface ZenSpace {
@@ -41,6 +50,10 @@ declare const gBrowser: {
   selectedTab: ZenTab;
   addTrustedTab(url: string, options: { inBackground: boolean; userContextId?: number }): ZenTab;
   removeTab(tab: ZenTab): void;
+  /** Saves what the tab's page holds in the session, so that the tab comes back as it was. */
+  prepareDiscardBrowser(tab: ZenTab): Promise<void>;
+  /** Unloads the tab's page and keeps the tab. False when the page stays: it is on screen, it has a dialog open, or it has unsaved input. */
+  discardBrowser(tab: ZenTab): boolean;
 };
 
 declare const gZenWorkspaces: {
@@ -65,6 +78,8 @@ interface SharedData {
 declare const Services: {
   /** The main process's side of the messages between it and the processes that run pages. */
   readonly ppmm: { readonly sharedData: SharedData };
+  /** The settings of `about:config`. */
+  readonly prefs: { getIntPref(name: string, fallback: number): number };
 };
 
 interface ZenAgentHandle {

@@ -3,10 +3,13 @@ import { expire, next, parseCommand, parseMarks, refuse, sublabel, toWire, touch
 import type { AgentMark, Command, PageCommand, Reply, TabInfo } from "../protocol.ts";
 import { runInPage, snapshot } from "./page.ts";
 import { CSS, MARK_ATTRIBUTE, NOTE_CLASS } from "./styles.ts";
+import { IDLE_MINUTES, IDLE_MINUTES_PREF, SWEEP_MS, idleTabs, mayUnload } from "./unload.ts";
+import type { TabUse } from "./unload.ts";
 import { hideWebdriver } from "./webdriver.ts";
 
 // The script that runs inside a Zen browser window. It keeps the marks, draws
 // them in the sidebar, and is the only judge of which agent holds which tab.
+// It also unloads the pages nobody has used for a long time.
 
 const STYLE_ID = "zen-agent-style";
 /** How long a finished tab keeps its dot once the person has opened it. */
@@ -134,6 +137,50 @@ function start(carried: ReadonlyMap<string, AgentMark>): void {
       .with({ do: P.union("run", "shot") }, pageCommand => inPage(pageCommand, now))
       .otherwise(tabCommand => onTab(tabCommand, now));
 
+  /** When a tab's page last refused to go. */
+  const refused = new WeakMap<ZenTab, number>();
+
+  const useOf = (tab: ZenTab): TabUse => {
+    // A tab without a page has no browser behind it yet, and asking for one makes Zen build it.
+    const loaded = !tab.hasAttribute("pending");
+    return {
+      loaded,
+      onScreen: tab.selected || (loaded && tab.linkedBrowser.docShellIsActive),
+      essential: tab.hasAttribute("zen-essential"),
+      live: tab.soundPlaying || tab.pictureinpicture || tab.hasAttribute("sharing"),
+      kept: tab.undiscardable,
+      lastAccessed: tab.lastAccessed,
+      refusedAt: refused.get(tab) ?? null,
+      mark: marks.get(tab) ?? null,
+    };
+  };
+
+  /** Zero when the person switched the unloading off in `about:config`. */
+  const idleMs = (): number => Services.prefs.getIntPref(IDLE_MINUTES_PREF, IDLE_MINUTES) * 60_000;
+
+  async function unload(tab: ZenTab, now: number): Promise<boolean> {
+    await gBrowser.prepareDiscardBrowser(tab);
+    // The wait is short, but the person may have opened the tab in it.
+    // Without force Zen asks the page first, and one with unsaved input says no.
+    return mayUnload(useOf(tab), now, idleMs()) && gBrowser.discardBrowser(tab);
+  }
+
+  // A loaded page holds its memory until Zen restarts, so the page of a tab nobody uses goes.
+  // The tab stays where it is and loads again when it is opened.
+  async function unloadIdle(now: number): Promise<void> {
+    for (const tab of idleTabs(realTabs().map((each): [ZenTab, TabUse] => [each, useOf(each)]), now, idleMs())) {
+      const gone = await unload(tab, now).catch((error: unknown) => {
+        console.error("zen-agent could not unload a tab", error);
+        return false;
+      });
+      // A page that stays is left alone for the idle time, so it does not hold up the others.
+      if (!gone) refused.set(tab, now);
+    }
+  }
+
+  let swept = 0;
+  let sweeping = false;
+
   // A silent agent loses its tabs, and a closed tab loses its mark.
   const ticker = window.setInterval(() => {
     const now = Date.now();
@@ -141,6 +188,12 @@ function start(carried: ReadonlyMap<string, AgentMark>): void {
       if (!tab.isConnected) marks.delete(tab);
       else if (expire(mark, now) !== mark) put(tab, expire(mark, now));
     }
+    if (sweeping || now - swept < SWEEP_MS) return;
+    swept = now;
+    sweeping = true;
+    void unloadIdle(now).finally(() => {
+      sweeping = false;
+    });
   }, 1000);
 
   // Opening a finished tab is the person saying "seen".
